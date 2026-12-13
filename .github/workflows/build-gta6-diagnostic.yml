@@ -21,6 +21,15 @@ jobs:
       - name: Install dependencies
         run: bun install
 
+      - name: Build patches
+        run: |
+          bun build src/modules/patcher/patches/src/*.ts \
+            --outdir src/modules/patcher/patches \
+            --target browser --format esm \
+            --minify-syntax --minify-whitespace
+          sed -i 's/\$this\$/this/g' src/modules/patcher/patches/*.js
+          ls src/modules/patcher/patches
+
       - name: Build userscript
         run: |
           VERSION="0.0.0-gta6diag.${GITHUB_RUN_NUMBER}"
