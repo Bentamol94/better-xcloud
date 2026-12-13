@@ -59,6 +59,15 @@ jobs:
       - name: Put script in the app
         run: cp dist/better-xcloud.user.js android/app/src/main/assets/better-xcloud.user.js
 
+      - name: Put JSON files in the app
+        run: |
+          BASE=https://raw.githubusercontent.com/redphx/better-xcloud/refs/heads/gh-pages
+          mkdir -p android/app/src/main/assets/gh-pages/translations android/app/src/main/assets/gh-pages/local-co-op
+          curl -fsSL "$BASE/translations/it-IT.json" -o android/app/src/main/assets/gh-pages/translations/it-IT.json
+          curl -fsSL "$BASE/local-co-op/ids.json" -o android/app/src/main/assets/gh-pages/local-co-op/ids.json
+          python3 -m json.tool android/app/src/main/assets/gh-pages/translations/it-IT.json > /dev/null
+          python3 -m json.tool android/app/src/main/assets/gh-pages/local-co-op/ids.json > /dev/null
+
       - name: Setup Java
         uses: actions/setup-java@v4
         with:

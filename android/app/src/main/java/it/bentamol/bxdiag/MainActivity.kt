@@ -14,6 +14,8 @@ import android.view.WindowInsetsController
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -135,6 +137,11 @@ class MainActivity : Activity() {
         }
 
         webView.webViewClient = object : WebViewClient() {
+            // File JSON di Better xCloud serviti dall'app invece che da GitHub
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                return localJson(request) ?: super.shouldInterceptRequest(view, request)
+            }
+
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 onAuthPage = authUrl.containsMatchIn(url)
                 addLog(if (onAuthPage) "Pagina di accesso: log in pausa" else "Pagina: ${sanitize(url)}")
@@ -164,6 +171,29 @@ class MainActivity : Activity() {
             webView.restoreState(savedInstanceState)
         } else {
             webView.loadUrl(SITE_CLASSIC)
+        }
+    }
+
+    // raw.githubusercontent.com/redphx/better-xcloud/<commit o refs/heads/gh-pages>/<file>
+    private val ghPagesUrl = Regex("^https://raw\\.githubusercontent\\.com/redphx/better-xcloud/(?:refs/heads/gh-pages|[0-9a-f]{40})/(translations/it-IT\\.json|local-co-op/ids\\.json)$")
+    private val loggedLocal = HashSet<String>()
+
+    private fun localJson(request: WebResourceRequest): WebResourceResponse? {
+        if (request.method != "GET") return null
+        val match = ghPagesUrl.find(request.url.toString()) ?: return null
+        val file = match.groupValues[1]
+        return try {
+            val stream = assets.open("gh-pages/$file")
+            if (loggedLocal.add(file)) addLog("JSON locale: $file")
+            WebResourceResponse("application/json", "utf-8", 200, "OK",
+                mapOf(
+                    "Access-Control-Allow-Origin" to "*",
+                    "Cache-Control" to "no-cache",
+                ),
+                stream
+            )
+        } catch (e: Exception) {
+            null // file non presente nell'app: si usa GitHub
         }
     }
 
