@@ -52,6 +52,34 @@ import { handleDeepLink } from "./utils/deep-link";
 
 SettingsManager.getInstance();
 
+/* GTA 6 Diagnostic v0.1 */
+(() => {
+    let gamepads = 0;
+    try {
+        gamepads = navigator.getGamepads ? navigator.getGamepads().filter(Boolean).length : 0;
+    } catch (e) {}
+
+    const gtaDiagnostic = {
+        version: '0.1',
+        userAgent: navigator.userAgent,
+        platform: navigator.platform,
+        screenWidth: screen.width,
+        screenHeight: screen.height,
+        gamepads,
+        timestamp: new Date().toISOString(),
+    };
+
+    console.info('[GTA6 Diagnostic]', gtaDiagnostic);
+
+    window.addEventListener('unhandledrejection', (e: PromiseRejectionEvent) => {
+        console.warn('[GTA6 Diagnostic] Promise rejected:', e.reason);
+    });
+
+    window.addEventListener('error', (e: ErrorEvent) => {
+        console.warn('[GTA6 Diagnostic] Client error:', e.message, e.filename, e.lineno);
+    });
+})();
+
 // Handle login page
 if (window.location.pathname.includes('/auth/msa')) {
     const nativePushState = window.history['pushState'];
