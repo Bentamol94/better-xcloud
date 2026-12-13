@@ -1,11 +1,11 @@
-/* GTA 6 Diagnostic v0.4
+/* GTA 6 Diagnostic v0.5
  *
  * Solo diagnostica: legge informazioni e le scrive nella console.
  * Non modifica richieste o risposte e non invia dati da nessuna parte.
  * Non registra mai intestazioni, corpi delle richieste, cookie o parametri degli URL.
  */
 
-const VERSION = '0.4';
+const VERSION = '0.5';
 const TAG = '[GTA6 Diagnostic]';
 
 type SiteKind = 'classic' | 'new' | 'other';
@@ -52,7 +52,7 @@ export function sanitizeUrl(input: string | URL | undefined | null): string {
             .replace(/\d{6,}/g, '{n}')
             // Segmenti lunghi e casuali
             .replace(/\/[A-Za-z0-9_-]{32,}(?=\/|$)/g, '/{x}');
-        return url.host + path;
+        return url.host + path.replace(/gt\\([^)]*\\)/gi, 'gt([redatto])');
     } catch (e) {
         return '[url non valido]';
     }
@@ -260,7 +260,7 @@ function recordResponse(method: string, rawUrl: string, status: number, startTim
 // ---------- Risposte dei servizi Xbox e disponibilità dei giochi ----------
 
 const MAX_JSON_BYTES = 3 * 1024 * 1024;
-const GAME_NAME = /grand theft auto\s*(vi|6)\b|\bgta\s*(vi|6)\b|\bamong us\b/i;
+const GAME_NAME = /^(Among Us|Grand Theft Auto (VI|6)(: Ultimate Edition)?|GTA (VI|6))$/i;
 const TITLE_KEY = /^(title|name|productTitle|localizedTitle|shortTitle|productName|ProductTitle)$/i;
 const AVAILABILITY_KEY = /(cloud|stream|avail|eligib|platform|device|entitle|allowed|playable|support|xcloud|gamepass|state|reason|restrict|block|purchas|owned)/i;
 const ERROR_KEY = /^(code|errorCode|error_code|errorType|message|errorMessage|reason|status|statusCode|description|title|errorName)$/i;
@@ -303,19 +303,62 @@ function pickFields(obj: any, keyPattern: RegExp, depth = 0, out: Record<string,
 }
 
 
-function readCloudMetadata(product: any) {
-    const cloud = product?.xcloud;
-    if (!cloud || typeof cloud !== 'object') {
-        return null;
-    }
 
-    return {
-        cloudId: smallValue(cloud.cloudId),
-        supportedInputs: smallValue(cloud.supportedInputs),
-        programs: smallValue(cloud.programs),
-        restrictedToDeviceTypes:
-            smallValue(cloud.restrictedToDeviceTypes),
+function readCloudMetadata(product: any) {
+    const found: any[] = [];
+    let visited = 0;
+
+    const allowed = [
+        'cloudId',
+        'supportedInputs',
+        'programs',
+        'restrictedToDeviceTypes'
+    ];
+
+    const safe = (v: any, depth = 0): any => {
+        if (v === null ||
+            typeof v === 'boolean' ||
+            typeof v === 'number') return v;
+
+        if (typeof v === 'string') {
+            return /^[a-zA-Z0-9 _.-]{1,80}$/.test(v)
+                ? v : '[omesso]';
+        }
+
+        if (Array.isArray(v) && depth < 3) {
+            return v.slice(0, 20)
+                .map(x => safe(x, depth + 1));
+        }
+
+        return smallValue(v);
     };
+
+    const walk = (node: any, depth: number) => {
+        if (!node || typeof node !== 'object' ||
+            depth > 8 || ++visited > 10000 ||
+            found.length >= 5) return;
+
+        for (const [key, value] of Object.entries(node)) {
+            if (key.toLowerCase() === 'xcloud' &&
+                value && typeof value === 'object') {
+
+                const metadata: Record<string, any> = {};
+
+                for (const field of allowed) {
+                    if (Object.prototype.hasOwnProperty.call(value, field)) {
+                        metadata[field] = safe((value as any)[field]);
+                    }
+                }
+
+                found.push(metadata);
+            } else if (value && typeof value === 'object') {
+                walk(value, depth + 1);
+            }
+        }
+    };
+
+    walk(product, 0);
+    return found.length ? found : null;
 }
 
 function findGames(data: any, url: string) {
@@ -353,14 +396,15 @@ function findGames(data: any, url: string) {
         if (match) {
             const product = owner || node;
             const id = idOf(product);
-            const signature = `${url}|${id}|${match}`;
+            const cloud = readCloudMetadata(product);
+            const signature = `${url}|${id}|${match}|${JSON.stringify(cloud)}`;
             if (!loggedGames.has(signature)) {
                 loggedGames.add(signature);
                 log('info', 'Disponibilità gioco', {
                     game: match,
                     id: id ? String(id) : undefined,
                     endpoint: url,
-                    cloud: readCloudMetadata(product),
+                    cloud,
                 });
             }
         }
@@ -394,6 +438,22 @@ export function analyzeXboxJson(url: string, status: number, data: any) {
     if (/\/v\d\/titles/i.test(url)) {
         const results = Array.isArray(data.results) ? data.results : null;
         log('info', 'Elenco giochi cloud', { url, status, count: results ? results.length : undefined });
+    }
+
+
+    if (/\\/v2\\/titles$/i.test(url) &&
+        Array.isArray(data.results)) {
+
+        const titles = data.results.slice(0, 10).map((item: any) => ({
+            productId: smallValue(item.productId || item.ProductId),
+            titleId: smallValue(item.titleId || item.TitleId),
+            cloud: readCloudMetadata(item),
+        }));
+
+        log('info', 'Dettagli titoli cloud', {
+            count: data.results.length,
+            titles,
+        });
     }
 
     findGames(data, url);
