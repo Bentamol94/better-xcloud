@@ -1,11 +1,11 @@
-/* GTA 6 Diagnostic v0.3
+/* GTA 6 Diagnostic v0.4
  *
  * Solo diagnostica: legge informazioni e le scrive nella console.
  * Non modifica richieste o risposte e non invia dati da nessuna parte.
  * Non registra mai intestazioni, corpi delle richieste, cookie o parametri degli URL.
  */
 
-const VERSION = '0.3';
+const VERSION = '0.4';
 const TAG = '[GTA6 Diagnostic]';
 
 type SiteKind = 'classic' | 'new' | 'other';
@@ -260,7 +260,7 @@ function recordResponse(method: string, rawUrl: string, status: number, startTim
 // ---------- Risposte dei servizi Xbox e disponibilità dei giochi ----------
 
 const MAX_JSON_BYTES = 3 * 1024 * 1024;
-const GAME_NAME = /grand theft auto\s*(vi|6)\b|\bgta\s*(vi|6)\b/i;
+const GAME_NAME = /grand theft auto\s*(vi|6)\b|\bgta\s*(vi|6)\b|\bamong us\b/i;
 const TITLE_KEY = /^(title|name|productTitle|localizedTitle|shortTitle|productName|ProductTitle)$/i;
 const AVAILABILITY_KEY = /(cloud|stream|avail|eligib|platform|device|entitle|allowed|playable|support|xcloud|gamepass|state|reason|restrict|block|purchas|owned)/i;
 const ERROR_KEY = /^(code|errorCode|error_code|errorType|message|errorMessage|reason|status|statusCode|description|title|errorName)$/i;
@@ -300,6 +300,22 @@ function pickFields(obj: any, keyPattern: RegExp, depth = 0, out: Record<string,
         }
     }
     return out;
+}
+
+
+function readCloudMetadata(product: any) {
+    const cloud = product?.xcloud;
+    if (!cloud || typeof cloud !== 'object') {
+        return null;
+    }
+
+    return {
+        cloudId: smallValue(cloud.cloudId),
+        supportedInputs: smallValue(cloud.supportedInputs),
+        programs: smallValue(cloud.programs),
+        restrictedToDeviceTypes:
+            smallValue(cloud.restrictedToDeviceTypes),
+    };
 }
 
 function findGames(data: any, url: string) {
@@ -344,7 +360,7 @@ function findGames(data: any, url: string) {
                     game: match,
                     id: id ? String(id) : undefined,
                     endpoint: url,
-                    fields: pickFields(product, AVAILABILITY_KEY),
+                    cloud: readCloudMetadata(product),
                 });
             }
         }
