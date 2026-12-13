@@ -52,7 +52,7 @@ export function sanitizeUrl(input: string | URL | undefined | null): string {
             .replace(/\d{6,}/g, '{n}')
             // Segmenti lunghi e casuali
             .replace(/\/[A-Za-z0-9_-]{32,}(?=\/|$)/g, '/{x}');
-        return url.host + path.replace(/gt\\([^)]*\\)/gi, 'gt([redatto])');
+        return url.host + path.replace(/gt\([^)]*\)/gi, 'gt([redatto])');
     } catch (e) {
         return '[url non valido]';
     }
@@ -441,7 +441,7 @@ export function analyzeXboxJson(url: string, status: number, data: any) {
     }
 
 
-    if (/\\/v2\\/titles$/i.test(url) &&
+    if (/\/v2\/titles$/i.test(url) &&
         Array.isArray(data.results)) {
 
         const titles = data.results.slice(0, 10).map((item: any) => ({
