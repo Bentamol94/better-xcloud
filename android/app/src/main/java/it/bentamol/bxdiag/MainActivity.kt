@@ -18,6 +18,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -29,9 +30,15 @@ import java.util.Locale
 
 class MainActivity : Activity() {
 
+    companion object {
+        const val SITE_CLASSIC = "https://www.xbox.com/play"
+        const val SITE_NEW = "https://play.xbox.com"
+    }
+
     private lateinit var webView: WebView
     private lateinit var logView: TextView
     private lateinit var logScroll: ScrollView
+    private lateinit var logPanel: LinearLayout
     private val logLines = ArrayList<String>()
     private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.ITALY)
     private var userScript: String = ""
@@ -60,12 +67,25 @@ class MainActivity : Activity() {
             setPadding(24, 24, 24, 24)
             setTextIsSelectable(true)
         }
-        logScroll = ScrollView(this).apply {
-            setBackgroundColor(Color.argb(215, 0, 0, 0))
-            visibility = View.GONE
-            addView(logView)
+        logScroll = ScrollView(this).apply { addView(logView) }
+
+        val buttons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(panelButton("Sito classico") { openSite(SITE_CLASSIC) })
+            addView(panelButton("Sito nuovo") { openSite(SITE_NEW) })
+            addView(panelButton("Copia log") { copyLog() })
+            addView(panelButton("Chiudi") { toggleLog() })
         }
-        root.addView(logScroll, FrameLayout.LayoutParams(-1, -1))
+
+        logPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.argb(220, 0, 0, 0))
+            visibility = View.GONE
+            setPadding(16, 16, 16, 16)
+            addView(buttons)
+            addView(logScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        root.addView(logPanel, FrameLayout.LayoutParams(-1, -1))
 
         val diagButton = Button(this).apply {
             text = "DIAG"
@@ -91,7 +111,6 @@ class MainActivity : Activity() {
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
-            databaseEnabled = true
             mediaPlaybackRequiresUserGesture = false
             loadWithOverviewMode = true
             useWideViewPort = true
@@ -101,7 +120,7 @@ class MainActivity : Activity() {
         if (userScript.isEmpty()) {
             addLog("ERRORE: script Better xCloud non trovato nell'app")
         } else if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            WebViewCompat.addDocumentStartJavaScript(webView, userScript, setOf("https://www.xbox.com"))
+            WebViewCompat.addDocumentStartJavaScript(webView, userScript, setOf("https://www.xbox.com", "https://play.xbox.com"))
             documentStartSupported = true
             addLog("Script caricato all'avvio pagina (${userScript.length / 1024} KB)")
         } else {
@@ -110,9 +129,9 @@ class MainActivity : Activity() {
 
         webView.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                addLog("Pagina: $url")
+                addLog("Pagina: ${sanitize(url)}")
                 if (!documentStartSupported && userScript.isNotEmpty() &&
-                    url.startsWith("https://www.xbox.com")
+                    (url.startsWith("https://www.xbox.com") || url.startsWith("https://play.xbox.com"))
                 ) {
                     view.evaluateJavascript(userScript, null)
                 }
@@ -121,7 +140,7 @@ class MainActivity : Activity() {
 
         webView.webChromeClient = object : WebChromeClient() {
             override fun onConsoleMessage(msg: ConsoleMessage): Boolean {
-                val text = msg.message()
+                val text = sanitize(msg.message())
                 val isDiag = text.contains("GTA6 Diagnostic")
                 val isError = msg.messageLevel() == ConsoleMessage.MessageLevel.ERROR
                 if (isDiag || isError) {
@@ -135,8 +154,33 @@ class MainActivity : Activity() {
         if (savedInstanceState != null) {
             webView.restoreState(savedInstanceState)
         } else {
-            webView.loadUrl("https://www.xbox.com/play")
+            webView.loadUrl(SITE_CLASSIC)
         }
+    }
+
+    private fun panelButton(label: String, action: () -> Unit) = Button(this).apply {
+        text = label
+        textSize = 11f
+        isAllCaps = false
+        setOnClickListener { action() }
+    }
+
+    private fun openSite(url: String) {
+        addLog("Apro: $url")
+        webView.loadUrl(url)
+        logPanel.visibility = View.GONE
+    }
+
+    // Toglie parametri degli URL, token, email e indirizzi IP dai messaggi
+    private fun sanitize(input: String): String {
+        var text = input
+        text = text.replace(Regex("(https?://[^\\s?#\"']+)[?#][^\\s\"']*"), "$1")
+        text = text.replace(Regex("(?i)\\b(Bearer|Basic|XBL3\\.0|MSAuth1\\.0)\\s+[^\\s\"',;]+"), "$1 [redatto]")
+        text = text.replace(Regex("\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]*"), "[token]")
+        text = text.replace(Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}"), "[email]")
+        text = text.replace(Regex("\\b\\d{12,}\\b"), "[id]")
+        text = text.replace(Regex("\\b[A-Za-z0-9+_-]{40,}={0,2}"), "[dato]")
+        return if (text.length > 1500) text.substring(0, 1500) + "…" else text
     }
 
     private fun addLog(line: String) {
@@ -149,7 +193,7 @@ class MainActivity : Activity() {
     }
 
     private fun toggleLog() {
-        logScroll.visibility = if (logScroll.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        logPanel.visibility = if (logPanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
     }
 
     private fun copyLog() {
@@ -185,7 +229,7 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         when {
-            logScroll.visibility == View.VISIBLE -> logScroll.visibility = View.GONE
+            logPanel.visibility == View.VISIBLE -> logPanel.visibility = View.GONE
             webView.canGoBack() -> webView.goBack()
             else -> @Suppress("DEPRECATION") super.onBackPressed()
         }
