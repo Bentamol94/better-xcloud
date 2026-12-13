@@ -1,0 +1,35 @@
+name: Build GTA6 diagnostic
+
+on:
+  push:
+    branches: [gta6-diagnostic]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Build userscript
+        run: |
+          VERSION="0.0.0-gta6diag.${GITHUB_RUN_NUMBER}"
+          bun build.ts --version "$VERSION" --variant full --pretty
+          bun build.ts --version "$VERSION" --variant full
+
+      - name: Upload userscript
+        uses: actions/upload-artifact@v4
+        with:
+          name: better-xcloud-gta6-diagnostic
+          path: dist/*.user.js
+          if-no-files-found: error
