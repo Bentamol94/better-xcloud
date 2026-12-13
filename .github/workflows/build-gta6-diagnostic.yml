@@ -28,17 +28,55 @@ jobs:
             --target browser --format esm \
             --minify-syntax --minify-whitespace
           sed -i 's/\$this\$/this/g' src/modules/patcher/patches/*.js
-          ls src/modules/patcher/patches
 
       - name: Build userscript
         run: |
           VERSION="0.0.0-gta6diag.${GITHUB_RUN_NUMBER}"
           bun build.ts --version "$VERSION" --variant full --pretty
           bun build.ts --version "$VERSION" --variant full
+          grep -q "GTA6 Diagnostic" dist/better-xcloud.user.js
 
       - name: Upload userscript
         uses: actions/upload-artifact@v4
         with:
           name: better-xcloud-gta6-diagnostic
           path: dist/*.user.js
+          if-no-files-found: error
+
+  android:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download userscript
+        uses: actions/download-artifact@v4
+        with:
+          name: better-xcloud-gta6-diagnostic
+          path: dist
+
+      - name: Put script in the app
+        run: cp dist/better-xcloud.user.js android/app/src/main/assets/better-xcloud.user.js
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Build APK
+        working-directory: android
+        run: gradle assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcloud-gta6-diag-apk
+          path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error

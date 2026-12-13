@@ -69,14 +69,14 @@ SettingsManager.getInstance();
         timestamp: new Date().toISOString(),
     };
 
-    console.info('[GTA6 Diagnostic]', gtaDiagnostic);
+    console.info('[GTA6 Diagnostic] ' + JSON.stringify(gtaDiagnostic));
 
     window.addEventListener('unhandledrejection', (e: PromiseRejectionEvent) => {
-        console.warn('[GTA6 Diagnostic] Promise rejected:', e.reason);
+        console.warn('[GTA6 Diagnostic] Promise rejected: ' + String(e.reason && (e.reason.stack || e.reason.message) || e.reason));
     });
 
     window.addEventListener('error', (e: ErrorEvent) => {
-        console.warn('[GTA6 Diagnostic] Client error:', e.message, e.filename, e.lineno);
+        console.warn(`[GTA6 Diagnostic] Client error: ${e.message} (${e.filename}:${e.lineno})`);
     });
 })();
 
