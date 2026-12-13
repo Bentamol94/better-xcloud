@@ -1,11 +1,11 @@
-/* GTA 6 Diagnostic v0.2
+/* GTA 6 Diagnostic v0.3
  *
  * Solo diagnostica: legge informazioni e le scrive nella console.
  * Non modifica richieste o risposte e non invia dati da nessuna parte.
  * Non registra mai intestazioni, corpi delle richieste, cookie o parametri degli URL.
  */
 
-const VERSION = '0.2';
+const VERSION = '0.3';
 const TAG = '[GTA6 Diagnostic]';
 
 type SiteKind = 'classic' | 'new' | 'other';
@@ -82,6 +82,29 @@ function getSiteKind(): SiteKind {
         return 'classic';
     }
     return 'other';
+}
+
+// ---------- Pagine e servizi di autenticazione: esclusi ----------
+
+const AUTH_HOST = /(^|\.)(auth\.xboxlive\.com|login\.live\.com|login\.microsoftonline\.com|login\.microsoft\.com|account\.live\.com|account\.microsoft\.com|sisu\.xboxlive\.com)$/i;
+const AUTH_PATH = /(\/auth(\/|$)|\/oauth|\/token(\/|$)|\/msa(\/|$)|\/login|\/signin|\/logout|\/migration\/)/i;
+
+function isAuthUrl(sanitized: string): boolean {
+    const slash = sanitized.indexOf('/');
+    const host = slash === -1 ? sanitized : sanitized.substring(0, slash);
+    const path = slash === -1 ? '/' : sanitized.substring(slash);
+    return AUTH_HOST.test(host) || AUTH_PATH.test(path);
+}
+
+function isAuthPage(): boolean {
+    return isAuthUrl(window.location.host + window.location.pathname);
+}
+
+// Servizi Xbox di cui leggiamo le risposte (solo i campi che servono)
+const XBOX_SERVICE = /(xboxlive\.com|gamepass\.com|xboxservices\.com|displaycatalog\.mp\.microsoft\.com|^play\.xbox\.com\/api|^www\.xbox\.com\/[^/]*\/?api)/i;
+
+function isXboxService(sanitized: string): boolean {
+    return XBOX_SERVICE.test(sanitized) && !isAuthUrl(sanitized);
 }
 
 function isClassicPlayPage(): boolean {
@@ -209,7 +232,7 @@ function isInteresting(url: string): boolean {
 
 function recordResponse(method: string, rawUrl: string, status: number, startTime: number) {
     const url = sanitizeUrl(rawUrl);
-    if (!isInteresting(url)) {
+    if (!isInteresting(url) || isAuthUrl(url)) {
         return;
     }
 
@@ -221,7 +244,7 @@ function recordResponse(method: string, rawUrl: string, status: number, startTim
         log('warn', 'HTTP errore di rete', { method, url, ms });
     } else if (status >= 400) {
         log('warn', `HTTP ${status}`, { method, url, ms });
-    } else if (/xboxlive\.com|gssv|xhome|xcloud/i.test(url)) {
+    } else if (isXboxService(url)) {
         // Le chiamate dello streaming le registriamo sempre
         log('info', `HTTP ${status}`, { method, url, ms });
     }
@@ -232,6 +255,172 @@ function recordResponse(method: string, rawUrl: string, status: number, startTim
             log('info', 'Riepilogo HTTP (60 s)', { ...statusCounts });
         }, 60 * 1000);
     }
+}
+
+// ---------- Risposte dei servizi Xbox e disponibilità dei giochi ----------
+
+const MAX_JSON_BYTES = 3 * 1024 * 1024;
+const GAME_NAME = /grand theft auto\s*(vi|6)\b|\bgta\s*(vi|6)\b/i;
+const TITLE_KEY = /^(title|name|productTitle|localizedTitle|shortTitle|productName|ProductTitle)$/i;
+const AVAILABILITY_KEY = /(cloud|stream|avail|eligib|platform|device|entitle|allowed|playable|support|xcloud|gamepass|state|reason|restrict|block|purchas|owned)/i;
+const ERROR_KEY = /^(code|errorCode|error_code|errorType|message|errorMessage|reason|status|statusCode|description|title|errorName)$/i;
+const loggedGames = new Set<string>();
+
+function smallValue(value: any): any {
+    if (value === null || typeof value === 'boolean' || typeof value === 'number') {
+        return value;
+    }
+    if (typeof value === 'string') {
+        return value.length > 120 ? value.substring(0, 120) + '…' : value;
+    }
+    if (Array.isArray(value)) {
+        const items = value.slice(0, 8).map(v => (typeof v === 'object' && v !== null) ? '{…}' : smallValue(v));
+        return value.length > 8 ? [...items, `+${value.length - 8}`] : items;
+    }
+    if (typeof value === 'object') {
+        return '{' + Object.keys(value).slice(0, 10).join(',') + '}';
+    }
+    return undefined;
+}
+
+function pickFields(obj: any, keyPattern: RegExp, depth = 0, out: Record<string, any> = {}, prefix = ''): Record<string, any> {
+    if (!obj || typeof obj !== 'object' || depth > 2) {
+        return out;
+    }
+    for (const key of Object.keys(obj)) {
+        const value = obj[key];
+        const name = prefix ? `${prefix}.${key}` : key;
+        if (keyPattern.test(key)) {
+            out[name] = smallValue(value);
+        } else if (value && typeof value === 'object' && !Array.isArray(value)) {
+            pickFields(value, keyPattern, depth + 1, out, name);
+        }
+        if (Object.keys(out).length >= 25) {
+            break;
+        }
+    }
+    return out;
+}
+
+function findGames(data: any, url: string) {
+    let visited = 0;
+    const idOf = (n: any) => n && typeof n === 'object' && !Array.isArray(n)
+        ? (n.ProductId || n.productId || n.titleId || n.TitleId || n.StoreId || n.storeId || '')
+        : '';
+    const walk = (node: any, depth: number, owner: any) => {
+        if (!node || typeof node !== 'object' || depth > 8 || visited > 30000) {
+            return;
+        }
+        visited++;
+
+        if (Array.isArray(node)) {
+            for (const item of node) {
+                walk(item, depth + 1, owner);
+            }
+            return;
+        }
+
+        // Il prodotto a cui appartiene il titolo trovato
+        if (idOf(node)) {
+            owner = node;
+        }
+
+        let match = '';
+        for (const key of Object.keys(node)) {
+            const value = node[key];
+            if (TITLE_KEY.test(key) && typeof value === 'string' && GAME_NAME.test(value)) {
+                match = value;
+                break;
+            }
+        }
+
+        if (match) {
+            const product = owner || node;
+            const id = idOf(product);
+            const signature = `${url}|${id}|${match}`;
+            if (!loggedGames.has(signature)) {
+                loggedGames.add(signature);
+                log('info', 'Disponibilità gioco', {
+                    game: match,
+                    id: id ? String(id) : undefined,
+                    endpoint: url,
+                    fields: pickFields(product, AVAILABILITY_KEY),
+                });
+            }
+        }
+
+        for (const key of Object.keys(node)) {
+            const value = node[key];
+            if (value && typeof value === 'object') {
+                walk(value, depth + 1, owner);
+            }
+        }
+    };
+    walk(data, 0, null);
+}
+
+export function analyzeXboxJson(url: string, status: number, data: any) {
+    if (!data || typeof data !== 'object') {
+        return;
+    }
+
+    // Errori dei servizi Xbox: solo i campi che spiegano l'errore
+    if (status >= 400) {
+        log('warn', `Servizio Xbox ${status}`, { url, error: pickFields(data, ERROR_KEY) });
+    }
+
+    // Avvio di una sessione di gioco (cloud o Remote Play)
+    if (/\/sessions\/(cloud|home)\//i.test(url)) {
+        log('info', 'Sessione di gioco', { url, status, info: pickFields(data, /^(state|errorDetails|code|message|reason|waitTime|estimatedTotalWaitTimeInSeconds|queuePosition)$/i) });
+    }
+
+    // Elenco dei giochi disponibili in cloud
+    if (/\/v\d\/titles/i.test(url)) {
+        const results = Array.isArray(data.results) ? data.results : null;
+        log('info', 'Elenco giochi cloud', { url, status, count: results ? results.length : undefined });
+    }
+
+    findGames(data, url);
+}
+
+function inspectFetchResponse(rawUrl: string, response: Response) {
+    const url = sanitizeUrl(rawUrl);
+    if (!isXboxService(url)) {
+        return;
+    }
+    const type = response.headers.get('content-type') || '';
+    const length = parseInt(response.headers.get('content-length') || '0');
+    if (!type.includes('json') || length > MAX_JSON_BYTES) {
+        return;
+    }
+    try {
+        response.clone().json()
+            .then(data => analyzeXboxJson(url, response.status, data))
+            .catch(() => {});
+    } catch (e) {}
+}
+
+function inspectXhrResponse(xhr: XMLHttpRequest, rawUrl: string) {
+    const url = sanitizeUrl(rawUrl);
+    if (!isXboxService(url)) {
+        return;
+    }
+    try {
+        const type = xhr.getResponseHeader('content-type') || '';
+        if (!type.includes('json')) {
+            return;
+        }
+        let data: any = null;
+        if (xhr.responseType === 'json') {
+            data = xhr.response;
+        } else if (xhr.responseType === '' || xhr.responseType === 'text') {
+            if (xhr.responseText.length > MAX_JSON_BYTES) {
+                return;
+            }
+            data = JSON.parse(xhr.responseText);
+        }
+        analyzeXboxJson(url, xhr.status, data);
+    } catch (e) {}
 }
 
 function wrapFetch(target: typeof window.fetch): typeof window.fetch {
@@ -257,7 +446,10 @@ function wrapFetch(target: typeof window.fetch): typeof window.fetch {
 
         const promise = target.call(this, input as any, init);
         promise.then(
-            response => recordResponse(method.toUpperCase(), url, response.status, start),
+            response => {
+                recordResponse(method.toUpperCase(), url, response.status, start);
+                inspectFetchResponse(url, response);
+            },
             () => recordResponse(method.toUpperCase(), url, 0, start),
         );
         return promise;
@@ -301,6 +493,7 @@ function monitorXhr() {
             info.start = performance.now();
             this.addEventListener('loadend', () => {
                 recordResponse(info.method, info.url, this.status, info.start);
+                inspectXhrResponse(this, info.url);
             }, { once: true });
         }
         return nativeSend.apply(this, args);
@@ -309,14 +502,29 @@ function monitorXhr() {
 
 // ---------- Errori ----------
 
+// Pila delle chiamate: indirizzi ridotti a dominio e percorso, massimo 5 righe
+function cleanStack(stack: string): string {
+    return String(stack)
+        .split('\n')
+        .slice(0, 6)
+        .map(line => line.replace(/https?:\/\/[^\s)]+/g, m => sanitizeUrl(m.replace(/:\d+:\d+$/, ''))).trim())
+        .join(' | ');
+}
+
 function watchErrors() {
     window.addEventListener('unhandledrejection', (e: PromiseRejectionEvent) => {
         const reason: any = e.reason;
-        log('warn', 'Promise rifiutata: ' + String(reason && (reason.message || reason) || 'sconosciuto'));
+        log('warn', 'Promise rifiutata: ' + String(reason && (reason.message || reason) || 'sconosciuto'), {
+            stack: reason && reason.stack ? cleanStack(reason.stack) : undefined,
+        });
     });
 
     window.addEventListener('error', (e: ErrorEvent) => {
-        log('warn', `Errore: ${e.message}`, { file: sanitizeUrl(e.filename), line: e.lineno });
+        log('warn', `Errore: ${e.message}`, {
+            file: sanitizeUrl(e.filename),
+            line: e.lineno,
+            stack: e.error && e.error.stack ? cleanStack(e.error.stack) : undefined,
+        });
     });
 
     document.addEventListener('securitypolicyviolation', (e: SecurityPolicyViolationEvent) => {
@@ -325,6 +533,29 @@ function watchErrors() {
             blocked: sanitizeUrl(e.blockedURI),
         });
     });
+}
+
+// ---------- Navigazione nel sito (il sito nuovo cambia pagina senza ricaricare) ----------
+
+function watchNavigation() {
+    let lastPath = window.location.host + window.location.pathname;
+    const check = (how: string) => {
+        const now = window.location.host + window.location.pathname;
+        if (now !== lastPath) {
+            lastPath = now;
+            log('info', 'Navigazione', { how, url: sanitizeUrl(window.location.href) });
+        }
+    };
+
+    for (const method of ['pushState', 'replaceState'] as const) {
+        const original = history[method];
+        history[method] = function(this: History, ...args: any[]) {
+            const result = original.apply(this, args as any);
+            window.setTimeout(() => check(method), 0);
+            return result;
+        } as any;
+    }
+    window.addEventListener('popstate', () => check('popstate'));
 }
 
 // ---------- Avvio ----------
@@ -338,6 +569,13 @@ export function startGta6Diagnostic() {
     started = true;
 
     const site = getSiteKind();
+
+    // Nelle pagine di accesso non registriamo nulla
+    if (isAuthPage()) {
+        console.info(`${TAG} Pagina di accesso: diagnostica in pausa`);
+        return;
+    }
+
     let gamepads = 0;
     try {
         gamepads = navigator.getGamepads ? navigator.getGamepads().filter(Boolean).length : 0;
@@ -364,6 +602,7 @@ export function startGta6Diagnostic() {
     monitorFetch();
     monitorXhr();
     checkBetterXcloudOnSite(site);
+    watchNavigation();
     watchErrorPage();
 
     // I controlli sulle funzioni del browser aspettano il DOM

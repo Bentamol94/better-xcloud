@@ -43,6 +43,13 @@ class MainActivity : Activity() {
     private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.ITALY)
     private var userScript: String = ""
     private var documentStartSupported = false
+    @Volatile private var onAuthPage = false
+
+    // Pagine di accesso Microsoft: l'app non registra nulla mentre sei lì
+    private val authUrl = Regex(
+        "(?i)^https?://([^/]*\\.)?(login\\.live\\.com|login\\.microsoftonline\\.com|login\\.microsoft\\.com|account\\.live\\.com|account\\.microsoft\\.com|[^/]*auth\\.xboxlive\\.com)(/|$)" +
+        "|(?i)^https?://[^/]+/[^?#]*(/auth/|/oauth|/msa(/|$)|/login|/signin|/logout)"
+    )
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -129,7 +136,8 @@ class MainActivity : Activity() {
 
         webView.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                addLog("Pagina: ${sanitize(url)}")
+                onAuthPage = authUrl.containsMatchIn(url)
+                addLog(if (onAuthPage) "Pagina di accesso: log in pausa" else "Pagina: ${sanitize(url)}")
                 if (!documentStartSupported && userScript.isNotEmpty() &&
                     (url.startsWith("https://www.xbox.com") || url.startsWith("https://play.xbox.com"))
                 ) {
@@ -140,6 +148,7 @@ class MainActivity : Activity() {
 
         webView.webChromeClient = object : WebChromeClient() {
             override fun onConsoleMessage(msg: ConsoleMessage): Boolean {
+                if (onAuthPage) return super.onConsoleMessage(msg)
                 val text = sanitize(msg.message())
                 val isDiag = text.contains("GTA6 Diagnostic")
                 val isError = msg.messageLevel() == ConsoleMessage.MessageLevel.ERROR
