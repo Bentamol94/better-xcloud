@@ -145,8 +145,8 @@ class MainActivity : Activity() {
         console.info('[GTA6 Diagnostic] ' + label,
                      JSON.stringify(data));
 
-    log('Standalone v0.8', {
-        host: location.hostname
+    log('Standalone v0.10', {
+        host: location.hostname, ua: navigator.userAgent
     });
 
     function report(raw, method, status, start) {
@@ -363,6 +363,7 @@ documentStartSupported = true
             1 -> "Mozilla/5.0 (SMART-TV; LINUX; Tizen 7.0) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/5.0 Chrome/94.0.4606.31 TV Safari/537.36"
             2 -> "$original Smart-TV"
             3 -> "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0"
+            4 -> prefs.getString("custom_ua", original) ?: original
             else -> original
         }
     }
@@ -372,21 +373,61 @@ documentStartSupported = true
             "Android originale",
             "Samsung Smart TV - Tizen 7.0",
             "Smart TV generica",
-            "Windows Edge"
+            "Windows Edge",
+            "User-Agent personalizzato"
         )
 
         val prefs = getSharedPreferences("browser_profiles", MODE_PRIVATE)
         val current = prefs.getInt("ua_profile", 0)
 
         android.app.AlertDialog.Builder(this)
-            .setTitle("User-Agent v0.9")
+            .setTitle("User-Agent v0.10")
             .setSingleChoiceItems(profiles, current) { dialog, which ->
+                if (which == 4) {
+                    dialog.dismiss()
+                    showCustomUserAgent()
+                    return@setSingleChoiceItems
+                }
                 prefs.edit().putInt("ua_profile", which).apply()
                 webView.settings.userAgentString = selectedUserAgent()
                 addLog("Profilo UA: " + profiles[which])
                 addLog("User-Agent: " + selectedUserAgent())
                 dialog.dismiss()
                 webView.loadUrl(SITE_NEW)
+            }
+            .setNegativeButton("Annulla", null)
+            .show()
+    }
+
+
+    private fun showCustomUserAgent() {
+        val prefs = getSharedPreferences("browser_profiles", MODE_PRIVATE)
+        val input = android.widget.EditText(this)
+
+        input.setText(
+            prefs.getString(
+                "custom_ua",
+                webView.settings.userAgentString
+            )
+        )
+
+        android.app.AlertDialog.Builder(this)
+            .setTitle("User-Agent personalizzato")
+            .setView(input)
+            .setPositiveButton("Applica") { _, _ ->
+                val ua = input.text.toString().trim()
+
+                if (ua.isNotEmpty()) {
+                    prefs.edit()
+                        .putString("custom_ua", ua)
+                        .putInt("ua_profile", 4)
+                        .apply()
+
+                    webView.settings.userAgentString = ua
+                    addLog("Profilo UA: Personalizzato")
+                    addLog("UA WebView: " + webView.settings.userAgentString)
+                    webView.loadUrl(SITE_NEW)
+                }
             }
             .setNegativeButton("Annulla", null)
             .show()
