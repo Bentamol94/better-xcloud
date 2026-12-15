@@ -145,8 +145,83 @@ class MainActivity : Activity() {
         console.info('[GTA6 Diagnostic] ' + label,
                      JSON.stringify(data));
 
-    log('Standalone v0.10', {
+    log('Standalone v0.11', {
         host: location.hostname, ua: navigator.userAgent
+    });
+
+
+    function inspectDevice() {
+        const ua = navigator.userAgentData;
+
+        log('DEVICE CHECK', {
+            platform: navigator.platform,
+            userAgent: navigator.userAgent,
+            vendor: navigator.vendor,
+            mobile: ua?.mobile ?? null,
+            uaPlatform: ua?.platform ?? null,
+            brands: ua?.brands ?? [],
+            touchPoints: navigator.maxTouchPoints,
+            tizen: typeof window.tizen !== 'undefined',
+            webapis: typeof window.webapis !== 'undefined',
+            samsung: typeof window.samsung !== 'undefined',
+            webOS: typeof window.webOS !== 'undefined',
+            webRTC: typeof RTCPeerConnection !== 'undefined',
+            mediaSource: typeof MediaSource !== 'undefined',
+            secureContext: window.isSecureContext
+        });
+    }
+
+    let lastScreen = '';
+
+    function inspectScreen() {
+        if (location.pathname.startsWith('/auth')) return;
+
+        const body = document.body?.innerText || '';
+
+        const checks = [
+            ['UPDATE_REQUIRED', /aggiornamento necessario|update required/i],
+            ['UNSUPPORTED_VERSION', /versione non.+supportata|version is no longer supported/i],
+            ['DEVICE_RESTRICTED', /not playable on this device/i],
+            ['SESSION_FAILED', /couldn.t start your game streaming session/i]
+        ];
+
+        const found = checks
+            .filter(item => item[1].test(body))
+            .map(item => item[0])
+            .join(',');
+
+        if (found && found !== lastScreen) {
+            log('COMPATIBILITY SCREEN', {
+                result: found,
+                elapsedMs: Math.round(performance.now())
+            });
+        }
+
+        lastScreen = found;
+    }
+
+    inspectDevice();
+
+    window.addEventListener('load', () => {
+        inspectDevice();
+        inspectScreen();
+    });
+
+    setInterval(inspectScreen, 2000);
+
+    window.addEventListener('error', event => {
+        if (location.pathname.startsWith('/auth')) return;
+        log('CLIENT ERROR', {
+            type: event.error?.name || 'Unknown',
+            line: event.lineno || 0
+        });
+    });
+
+    window.addEventListener('unhandledrejection', event => {
+        if (location.pathname.startsWith('/auth')) return;
+        log('CLIENT REJECTION', {
+            type: event.reason?.name || 'Unknown'
+        });
     });
 
     function report(raw, method, status, start) {
@@ -381,7 +456,7 @@ documentStartSupported = true
         val current = prefs.getInt("ua_profile", 0)
 
         android.app.AlertDialog.Builder(this)
-            .setTitle("User-Agent v0.10")
+            .setTitle("User-Agent v0.11")
             .setSingleChoiceItems(profiles, current) { dialog, which ->
                 if (which == 4) {
                     dialog.dismiss()
