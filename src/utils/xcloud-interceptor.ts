@@ -170,7 +170,35 @@ export class XcloudInterceptor {
             headers: headers,
         });
 
-        return NATIVE_FETCH(newRequest);
+        const started = performance.now();
+
+        try {
+            const response = await NATIVE_FETCH(newRequest);
+
+            console.info('[GTA6 Diagnostic] Session launch',
+                JSON.stringify({
+                    status: response.status,
+                    ok: response.ok,
+                    durationMs: Math.round(
+                        performance.now() - started
+                    )
+                })
+            );
+
+            return response;
+        } catch (error) {
+            console.error('[GTA6 Diagnostic] Session network error',
+                JSON.stringify({
+                    type: error instanceof Error
+                        ? error.name : 'Unknown',
+                    durationMs: Math.round(
+                        performance.now() - started
+                    )
+                })
+            );
+
+            throw error;
+        }
     }
 
     private static async handleWaitTime(request: RequestInfo | URL, init?: RequestInit) {
