@@ -82,6 +82,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             addView(panelButton("Sito classico") { openSite(SITE_CLASSIC) })
             addView(panelButton("Sito nuovo") { openSite(SITE_NEW) })
+            addView(panelButton("USER AGENT") { showUserAgentMenu() })
             addView(panelButton("Copia log") { copyLog() })
             addView(panelButton("Chiudi") { toggleLog() })
         }
@@ -118,6 +119,8 @@ class MainActivity : Activity() {
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
 
         webView.settings.apply {
+            userAgentString = selectedUserAgent()
+
             javaScriptEnabled = true
             domStorageEnabled = true
             mediaPlaybackRequiresUserGesture = false
@@ -351,4 +354,42 @@ documentStartSupported = true
         super.onPause()
         CookieManager.getInstance().flush()
     }
+
+    private fun selectedUserAgent(): String {
+        val prefs = getSharedPreferences("browser_profiles", MODE_PRIVATE)
+        val original = android.webkit.WebSettings.getDefaultUserAgent(this)
+
+        return when (prefs.getInt("ua_profile", 0)) {
+            1 -> "Mozilla/5.0 (SMART-TV; LINUX; Tizen 7.0) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/5.0 Chrome/94.0.4606.31 TV Safari/537.36"
+            2 -> "$original Smart-TV"
+            3 -> "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0"
+            else -> original
+        }
+    }
+
+    private fun showUserAgentMenu() {
+        val profiles = arrayOf(
+            "Android originale",
+            "Samsung Smart TV - Tizen 7.0",
+            "Smart TV generica",
+            "Windows Edge"
+        )
+
+        val prefs = getSharedPreferences("browser_profiles", MODE_PRIVATE)
+        val current = prefs.getInt("ua_profile", 0)
+
+        android.app.AlertDialog.Builder(this)
+            .setTitle("User-Agent v0.9")
+            .setSingleChoiceItems(profiles, current) { dialog, which ->
+                prefs.edit().putInt("ua_profile", which).apply()
+                webView.settings.userAgentString = selectedUserAgent()
+                addLog("Profilo UA: " + profiles[which])
+                addLog("User-Agent: " + selectedUserAgent())
+                dialog.dismiss()
+                webView.loadUrl(SITE_NEW)
+            }
+            .setNegativeButton("Annulla", null)
+            .show()
+    }
+
 }
