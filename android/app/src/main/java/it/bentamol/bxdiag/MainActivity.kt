@@ -118,6 +118,13 @@ class MainActivity : Activity() {
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
 
+
+        val engine = WebViewCompat.getCurrentWebViewPackage(this)
+        addLog("WEBVIEW ENGINE: " +
+            (engine?.packageName ?: "unknown") + " " +
+            (engine?.versionName ?: "unknown"))
+        addLog("ANDROID SDK: " + android.os.Build.VERSION.SDK_INT)
+
         webView.settings.apply {
             userAgentString = selectedUserAgent()
 
@@ -145,10 +152,52 @@ class MainActivity : Activity() {
         console.info('[GTA6 Diagnostic] ' + label,
                      JSON.stringify(data));
 
-    log('Standalone v0.11', {
+    log('Standalone v0.12', {
         host: location.hostname, ua: navigator.userAgent
     });
 
+
+
+    async function inspectAdvanced() {
+        if (location.pathname.startsWith('/auth')) return;
+
+        const ua = navigator.userAgentData;
+
+        if (ua && ua.getHighEntropyValues) {
+            try {
+                const values = await ua.getHighEntropyValues([
+                    'architecture',
+                    'bitness',
+                    'platformVersion',
+                    'fullVersionList',
+                    'wow64'
+                ]);
+
+                if (location.pathname.startsWith('/auth')) return;
+
+                log('CLIENT HINTS', values);
+            } catch {
+                log('CLIENT HINTS', {
+                    available: false
+                });
+            }
+        }
+
+        log('RUNTIME CHECK', {
+            platform: navigator.platform,
+            vendor: navigator.vendor,
+            language: navigator.language,
+            webAssembly: typeof WebAssembly !== 'undefined',
+            webSocket: typeof WebSocket !== 'undefined',
+            gamepad: typeof navigator.getGamepads === 'function',
+            pointerLock: 'pointerLockElement' in document,
+            touchPoints: navigator.maxTouchPoints,
+            tizen: typeof window.tizen !== 'undefined',
+            webapis: typeof window.webapis !== 'undefined'
+        });
+    }
+
+    inspectAdvanced();
 
     function inspectDevice() {
         const ua = navigator.userAgentData;
@@ -232,7 +281,9 @@ class MainActivity : Activity() {
             const session = /session|stream|configuration|\/ice/i.test(u.pathname);
             log('NETWORK', {
                 host: u.hostname,
-                category: session ? 'streaming' : 'service',
+                category: session ? 'streaming' :
+                    /version|compatibility|device|configuration/i.test(u.pathname)
+                    ? 'compatibility' : 'service',
                 method,
                 status,
                 ms: Math.round(performance.now() - start)
@@ -456,7 +507,7 @@ documentStartSupported = true
         val current = prefs.getInt("ua_profile", 0)
 
         android.app.AlertDialog.Builder(this)
-            .setTitle("User-Agent v0.11")
+            .setTitle("User-Agent v0.12")
             .setSingleChoiceItems(profiles, current) { dialog, which ->
                 if (which == 4) {
                     dialog.dismiss()
