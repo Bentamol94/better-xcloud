@@ -129,8 +129,81 @@ class MainActivity : Activity() {
         if (userScript.isEmpty()) {
             addLog("ERRORE: script Better xCloud non trovato nell'app")
         } else if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            WebViewCompat.addDocumentStartJavaScript(webView, userScript, setOf("https://www.xbox.com", "https://play.xbox.com"))
-            documentStartSupported = true
+            WebViewCompat.addDocumentStartJavaScript(webView, userScript, setOf("https://www.xbox.com"))
+            WebViewCompat.addDocumentStartJavaScript(webView, """
+
+(() => {
+    if (location.hostname !== 'play.xbox.com') return;
+    if (location.pathname.startsWith('/auth')) return;
+    if (window.__diag08) return;
+    window.__diag08 = true;
+
+    const log = (label, data) =>
+        console.info('[GTA6 Diagnostic] ' + label,
+                     JSON.stringify(data));
+
+    log('Standalone v0.8', {
+        host: location.hostname
+    });
+
+    function report(raw, method, status, start) {
+        try {
+            if (location.pathname.startsWith('/auth')) return;
+            const u = new URL(raw, location.href);
+            if (!/(^|\.)(xbox\.com|xboxlive\.com|xboxservices\.com|gamepass\.com|playfabapi\.com)$/.test(u.hostname)) return;
+            const session = /session|stream|configuration|\/ice/i.test(u.pathname);
+            log('NETWORK', {
+                host: u.hostname,
+                category: session ? 'streaming' : 'service',
+                method,
+                status,
+                ms: Math.round(performance.now() - start)
+            });
+        } catch {}
+    }
+
+    const originalFetch = window.fetch;
+    window.fetch = function(input, init) {
+        const start = performance.now();
+        const raw = input instanceof Request
+            ? input.url : String(input);
+        const method = init?.method ||
+            (input instanceof Request ? input.method : 'GET');
+
+        return originalFetch.apply(this, arguments).then(
+            response => {
+                report(raw, method, response.status, start);
+                return response;
+            },
+            error => {
+                report(raw, method, 0, start);
+                throw error;
+            }
+        );
+    };
+
+    const open = XMLHttpRequest.prototype.open;
+    const send = XMLHttpRequest.prototype.send;
+
+    XMLHttpRequest.prototype.open = function(method, url) {
+        this.__diagRequest = {method, url};
+        return open.apply(this, arguments);
+    };
+
+    XMLHttpRequest.prototype.send = function() {
+        const start = performance.now();
+        const req = this.__diagRequest;
+        if (req) {
+            this.addEventListener('loadend', () => {
+                report(req.url, req.method, this.status, start);
+            }, {once: true});
+        }
+        return send.apply(this, arguments);
+    };
+})();
+
+""", setOf("https://play.xbox.com"))
+documentStartSupported = true
             addLog("Script caricato all'avvio pagina (${userScript.length / 1024} KB)")
         } else {
             addLog("Avviso: WebView vecchia, lo script viene caricato in ritardo")
