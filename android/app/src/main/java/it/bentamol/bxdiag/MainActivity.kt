@@ -161,7 +161,7 @@ class MainActivity : Activity() {
                 val isError = msg.messageLevel() == ConsoleMessage.MessageLevel.ERROR
                 if (isDiag || isError) {
                     val level = if (isError) "ERR" else msg.messageLevel().name.take(4)
-                    addLog("$level $text (${msg.sourceId().substringAfterLast('/')}:${msg.lineNumber()})")
+                    addLog("$level $text (${msg.sourceId().substringBefore('#').substringBefore('?').substringAfterLast('/')}:${msg.lineNumber()})")
                 }
                 return super.onConsoleMessage(msg)
             }

@@ -5,7 +5,7 @@
  * Non registra mai intestazioni, corpi delle richieste, cookie o parametri degli URL.
  */
 
-const VERSION = '0.5';
+const VERSION = '0.7';
 const TAG = '[GTA6 Diagnostic]';
 
 type SiteKind = 'classic' | 'new' | 'other';
@@ -499,6 +499,48 @@ function inspectXhrResponse(xhr: XMLHttpRequest, rawUrl: string) {
     } catch (e) {}
 }
 
+
+function logCloudSession(
+    method: string,
+    rawUrl: string,
+    status: number,
+    start: number
+) {
+    try {
+        if (isAuthPage()) return;
+
+        const u = new URL(rawUrl, location.href);
+        const host = u.hostname;
+
+        if (!/(^|\.)(xboxlive\.com|xbox\.com|xboxservices\.com)$/i.test(host)) return;
+
+        const path = u.pathname.toLowerCase();
+
+        if (!path.includes('/sessions/')) return;
+
+        const phase =
+            path.endsWith('/play') ? 'launch' :
+            path.endsWith('/configuration') ? 'configuration' :
+            path.endsWith('/ice') ? 'ice' :
+            path.endsWith('/state') ? 'state' :
+            path.endsWith('/connect') ? 'connect' :
+            'session';
+
+        console.info(
+            '[GTA6 Diagnostic] CLOUD SESSION',
+            JSON.stringify({
+                host,
+                phase,
+                method,
+                status,
+                durationMs: Math.round(
+                    performance.now() - start
+                )
+            })
+        );
+    } catch {}
+}
+
 function wrapFetch(target: typeof window.fetch): typeof window.fetch {
     if ((target as any).__gta6Diag) {
         return target;
@@ -524,9 +566,13 @@ function wrapFetch(target: typeof window.fetch): typeof window.fetch {
         promise.then(
             response => {
                 recordResponse(method.toUpperCase(), url, response.status, start);
+                logCloudSession(method.toUpperCase(), url, response.status, start);
                 inspectFetchResponse(url, response);
             },
-            () => recordResponse(method.toUpperCase(), url, 0, start),
+            () => {
+                recordResponse(method.toUpperCase(), url, 0, start);
+                logCloudSession(method.toUpperCase(), url, 0, start);
+            },
         );
         return promise;
     } as typeof window.fetch;
@@ -569,6 +615,7 @@ function monitorXhr() {
             info.start = performance.now();
             this.addEventListener('loadend', () => {
                 recordResponse(info.method, info.url, this.status, info.start);
+                logCloudSession(info.method, info.url, this.status, info.start);
                 inspectXhrResponse(this, info.url);
             }, { once: true });
         }
